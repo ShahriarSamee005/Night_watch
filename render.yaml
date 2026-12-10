@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: docker
+    plan: free
+    region: singapore
+    numInstances: 1
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        sync: false
+      - key: LLM_ORDER
+        value: groq,gemini
