@@ -6,7 +6,7 @@ present. Nothing here ever raises.
 """
 from __future__ import annotations
 
-from . import features, keywords
+from . import keywords
 from .timeutil import calendar_days, dhaka_hour, parse_date, whole_minutes
 from .validation import MONEY_OUT_TYPES
 
@@ -61,6 +61,7 @@ class FactContext:
         if kind == "builtin":
             return _BUILTINS[name](self)
         if kind == "feature":
+            from . import features          # imported here: features itself imports this module
             return features.compute(name, self.session, self.record)
         return MISSING                  # not in the keyword table
 
