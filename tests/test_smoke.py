@@ -1,4 +1,4 @@
-"""Phase 0 smoke tests: the two routes, and the replay script's own logic."""
+"""Smoke tests: /health, and the replay script's own logic."""
 import json
 from pathlib import Path
 
@@ -7,26 +7,14 @@ from fastapi.testclient import TestClient
 from app.main import app
 from tests.replay import build_steps, compare, rewrite_session
 
-client = TestClient(app)
 PLAIN_ACK = {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}
 NIGHT0 = json.loads((Path(__file__).parent / "nights" / "night0.json").read_text(encoding="utf-8"))
 
 
 def test_health():
-    response = client.get("/health")
+    response = TestClient(app).get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-
-
-def test_decide_stub_returns_plain_ack():
-    response = client.post("/decide", json={"session_id": "S-1", "seq": 7, "type": "SESSION_END"})
-    assert response.status_code == 200
-    assert response.json() == PLAIN_ACK
-
-
-def test_decide_stub_never_returns_framework_422():
-    response = client.post("/decide", content=b"{not json", headers={"Content-Type": "application/json"})
-    assert response.status_code == 200
 
 
 def test_compare_passes_the_expected_body():
