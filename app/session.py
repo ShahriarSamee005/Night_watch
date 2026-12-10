@@ -1,4 +1,4 @@
-"""Session: one simulated night. Config, accounts, ruleset, history, lock.
+"""Session: one simulated night. Config, accounts, ruleset, history, ledger, lock.
 
 Nothing is shared between sessions. A session is created by its
 SESSION_START and lives in memory for the life of the process.
@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import asyncio
 
-from . import pipeline
+from . import compiler, pipeline
+from .ledger import Ledger
 from .sequencer import Sequencer
 
 
@@ -19,14 +20,19 @@ class Session:
         self.hold_capacity_per_hour: int = cfg["hold_capacity_per_hour"]
         # account_id -> {account_id, customer_id, balance} as sent (opening balances).
         self.accounts: dict[str, dict] = {a["account_id"]: a for a in cfg["accounts"]}
-        # The live ruleset. Set when SESSION_START is processed, replaced by RULES_UPDATE.
-        self.ruleset: dict | None = None
+        self.ledger = Ledger(self.accounts)
+        # The live ruleset. Starts with the default only; the rules arrive when
+        # SESSION_START is processed and compiles, and RULES_UPDATE replaces them.
+        self.ruleset: compiler.LiveRuleset = compiler.default_only(cfg["rules"])
         # Every valid, non-duplicate, processed event in seq order, whatever its decision.
-        self.history: list[dict] = []
+        self.history: list[pipeline.Record] = []
+        self.records: dict[int, pipeline.Record] = {}
+        # Payee accounts confirmed as fraudsters by a FRAUD verdict on a transfer.
+        self.confirmed_fraud_payees: set[str] = set()
         self.lock = asyncio.Lock()
         self.sequencer = Sequencer(
             process=lambda event: pipeline.process_event(self, event),
-            fallback=pipeline.fallback_response,
+            fallback=lambda event: pipeline.fallback_response(self, event),
             gap_timeout_ms=cfg["gap_timeout_ms"],
             lock=self.lock,
         )

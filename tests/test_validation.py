@@ -202,7 +202,7 @@ async def test_a_400_changes_no_state(client):
     assert session.sequencer.next_expected == 2
     assert session.sequencer.responses.keys() == {1}
     assert not session.sequencer.pending
-    assert [e["seq"] for e in session.history] == [1]
+    assert [r.seq for r in session.history] == [1]
 
 
 # --- timeutil ---------------------------------------------------------------

@@ -28,11 +28,12 @@ DECISION_SEVERITY = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
 # Duplicate payload comparison ignores these top-level keys. -> payload_equal()
 PAYLOAD_IGNORED_KEYS = ("received_at",)
 
-# A default HOLD uses hold capacity like any HOLD. -> pipeline.py
+# A default HOLD uses hold capacity like any HOLD. -> pipeline._decide_money()
 DEFAULT_HOLD_USES_CAPACITY = True
 
-# A default DECLINE never freezes. -> pipeline.py
-DEFAULT_DECLINE_FREEZES = False
+# Two more assumptions need no flag; each is one place in pipeline.py:
+# - A default DECLINE never freezes (only a matched DECLINE rule can).
+# - A FRAUD verdict on a transfer we never processed has no effect. -> _apply_verdict()
 
-# FRAUD verdict on a transfer we never processed has no effect. -> ledger.py
-VERDICT_ON_UNPROCESSED_MARKS_PAYEE = False
+# Dev and tests only: a JSON file of pre-compiled rule texts to preload.
+RULE_FIXTURES = os.environ.get("NIGHTWATCH_RULE_FIXTURES", "")

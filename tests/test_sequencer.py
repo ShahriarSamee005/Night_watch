@@ -21,7 +21,7 @@ async def timed_post(client, event, delay: float, zero: float):
 
 
 def seqs(session) -> list[int]:
-    return [event["seq"] for event in session.history]
+    return [record.seq for record in session.history]
 
 
 async def test_seq_4_then_3_are_processed_in_seq_order(client, capsys):
