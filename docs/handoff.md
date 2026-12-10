@@ -1,6 +1,7 @@
 # Night Watch: handoff for a new Claude session
 
-Last updated: 10 Dec 2026, 9:10 PM Bangladesh time. Last commit: `77dea94` on
+Last updated: 10 Dec 2026, 9:17 PM Bangladesh time. Live at
+https://night-watch-jai6.onrender.com (Render, native Python). Latest commit on
 `main`, pushed to `origin` (github.com/ShahriarSamee005/Night_watch).
 
 Read this file, then `CLAUDE.md`, then `docs/phase.md` Part A (binding). If any
@@ -32,7 +33,8 @@ Deadlines (Bangladesh time, 10 Dec 2026):
 | 3 feature engine (49 `f.*` facts) | done | `39c9c64` |
 | 4 rule compiler (Groq + Gemini) | done, verified live | `5a1c6ca`, `2ac13a1` |
 | quick fixes before deploy | done | `77dea94` |
-| 5 hardening, per-event log, edge nights | NOT started | |
+| audit (sections A, B, C): no failing item | done | `3185970` |
+| 5 per-event log line, live replay, live edge night | done (cut-down) | see git log |
 
 Last verified results (9:07 PM):
 
@@ -48,6 +50,11 @@ Last verified results (9:07 PM):
   ("equals the number 1") got a prompt fix that was NOT re-run live.
 
 ## 3. What is left
+
+Live checks at 9:15 PM against the Render URL: Night 0 7 of 7 in both orders,
+210 of 210 in parallel, and an edge night (duplicate, changed payload, lost
+seq, late copy, out of order, bad input) all as expected. After any redeploy,
+re-run the replay. Remaining: pinger, submission, no push after 10:00 PM.
 
 On the user's side (most urgent):
 

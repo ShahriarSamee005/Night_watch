@@ -4,6 +4,7 @@ The body of /decide is read raw and parsed here, so the framework never
 returns its own 422 for a bad request body.
 """
 import logging
+import time
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -46,11 +47,24 @@ async def decide(request: Request) -> JSONResponse:
             session = registry.get_or_create(event)
         else:
             session = registry.get(event["session_id"])
+        started = time.monotonic()
         status, body = await session.sequencer.submit(event)
     except Exception:  # last resort: the sequencer already turns processing errors into answers
         log.exception("could not answer a request")
         return _error(INVALID_FIELD)
+    _log_event(event, status, body, started)
     return JSONResponse(body, status_code=status)
+
+
+def _log_event(event: dict, status: int, body: dict, started: float) -> None:
+    """One line per answered event. Ids and codes only: never memo, names or rule text."""
+    try:
+        log.info("event session=%s seq=%s type=%s status=%s decision=%s reasons=%s rules=%s ms=%d",
+                 event.get("session_id"), event.get("seq"), event.get("type"), status,
+                 body.get("decision", body.get("error")), body.get("reason_codes"),
+                 body.get("matched_rules"), (time.monotonic() - started) * 1000)
+    except Exception:  # logging must never change an answer
+        pass
 
 
 @app.exception_handler(Exception)
