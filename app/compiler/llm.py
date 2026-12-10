@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 import httpx
@@ -64,25 +65,58 @@ def providers() -> list[str]:
     return sorted(entries, key=lambda entry: _cooldown_until.get(entry, 0.0) > now)   # stable
 
 
+_TRY_AGAIN = re.compile(r"try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([0-9.]+)s)?(?:([0-9.]+)ms)?", re.I)
+
+
+def _retry_after(response: httpx.Response) -> float:
+    """How long a 429 asks us to stay away, in seconds."""
+    header = response.headers.get("retry-after", "")
+    try:
+        return min(float(header) + 0.2, 120.0)
+    except ValueError:
+        pass
+    match = _TRY_AGAIN.search(response.text)
+    if match and any(match.groups()):
+        hours, minutes, seconds, millis = (float(g) if g else 0.0 for g in match.groups())
+        return min(hours * 3600 + minutes * 60 + seconds + millis / 1000 + 0.2, 120.0)
+    return config.LLM_COOLDOWN_RATE_LIMIT_S
+
+
+def ready_in(name: str) -> float:
+    """Seconds until this entry's cooldown ends; 0 when it can be called now."""
+    return max(0.0, _cooldown_until.get(name, 0.0) - time.monotonic())
+
+
 def _status_error(name: str, response: httpx.Response) -> ProviderError:
     status = response.status_code
-    detail = response.text[:200].replace("\n", " ")
+    detail = " ".join(response.text[:400].split())
     if status == 429:
-        return ProviderError(f"{name}: 429 rate limited: {detail}", config.LLM_COOLDOWN_RATE_LIMIT_S)
+        return ProviderError(f"{name}: 429 rate limited: {detail}", _retry_after(response))
     if status in (400, 401, 403, 404):
         return ProviderError(f"{name}: {status} (key, model or request): {detail}", config.LLM_COOLDOWN_CONFIG_S)
     return ProviderError(f"{name}: HTTP {status}: {detail}", config.LLM_COOLDOWN_ERROR_S)
+
+
+def _gemini_thinking(model: str) -> dict:
+    """The least thinking each model family accepts: speed matters more than depth here."""
+    if config.GEMINI_THINKING_LEVEL:
+        return {"thinkingLevel": config.GEMINI_THINKING_LEVEL}
+    if config.GEMINI_THINKING_BUDGET != "":
+        return {"thinkingBudget": int(config.GEMINI_THINKING_BUDGET)}
+    if "flash-lite" in model:
+        return {}                               # already minimal by default
+    if model.startswith(("gemini-3.6-flash", "gemini-3-flash")):
+        return {"thinkingLevel": "minimal"}
+    if model.startswith(("gemini-3.8", "gemini-4")):
+        return {"thinkingLevel": "low"}         # these reject "minimal"
+    return {}
 
 
 async def _gemini(model: str, system: str, user: str, timeout: float) -> str:
     generation: dict = {"responseMimeType": "application/json"}
     if config.GEMINI_TEMPERATURE != "":
         generation["temperature"] = float(config.GEMINI_TEMPERATURE)
-    thinking = {}
-    if config.GEMINI_THINKING_LEVEL:
-        thinking["thinkingLevel"] = config.GEMINI_THINKING_LEVEL
-    elif config.GEMINI_THINKING_BUDGET != "":
-        thinking["thinkingBudget"] = int(config.GEMINI_THINKING_BUDGET)
+    thinking = _gemini_thinking(model)
     if thinking:
         generation["thinkingConfig"] = thinking
     body = {
@@ -126,6 +160,17 @@ async def _groq(model: str, system: str, user: str, timeout: float) -> str:
     response = await _http().post(
         GROQ_URL, json=body, timeout=timeout,
         headers={"Authorization": f"Bearer {config.GROQ_API_KEY}", "Content-Type": "application/json"})
+    if response.status_code == 400:
+        try:
+            error = response.json().get("error") or {}
+        except ValueError:
+            error = {}
+        if error.get("code") == "json_validate_failed":
+            salvage = error.get("failed_generation")
+            if isinstance(salvage, str) and salvage.strip():
+                log.warning("groq:%s failed its JSON validation; trying to read the reply anyway", model)
+                return salvage
+            raise ProviderError(f"groq:{model}: reply was not valid JSON", 0.0)
     if response.status_code != 200:
         raise _status_error(f"groq:{model}", response)
     try:

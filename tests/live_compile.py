@@ -56,6 +56,8 @@ async def main() -> int:
     parser.add_argument("--latency-runs", type=int, default=2)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    for stream in (sys.stdout, sys.stderr):          # Bangla values on a Windows console
+        stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="      %(name)s %(message)s")
 
     names = [name for name in ("groq", "gemini") if args.only in (None, name)]

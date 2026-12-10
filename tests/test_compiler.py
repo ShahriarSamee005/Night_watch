@@ -510,7 +510,10 @@ async def test_provider_requests_and_errors(monkeypatch):
 # === live: the real providers (skipped without keys) ========================
 
 def _has_key(name: str) -> bool:
-    return bool(config.GROQ_API_KEY if name == "groq" else config.GEMINI_API_KEY)
+    """Live tests spend scarce free-tier quota: they run only with NIGHTWATCH_LIVE=1 and a key."""
+    import os
+    return os.environ.get("NIGHTWATCH_LIVE") == "1" and bool(
+        config.GROQ_API_KEY if name == "groq" else config.GEMINI_API_KEY)
 
 
 async def _compile_live(monkeypatch, name: str, texts: list[str]) -> dict:
@@ -526,7 +529,7 @@ async def _compile_live(monkeypatch, name: str, texts: list[str]) -> dict:
 @pytest.mark.parametrize("name", ["groq", "gemini"])
 async def test_live_night0_rules_equal_the_published_json(monkeypatch, name):
     if not _has_key(name):
-        pytest.skip(f"no API key for {name}")
+        pytest.skip(f"live test: set NIGHTWATCH_LIVE=1 and a key for {name}")
     texts = [text for text, _ in cases.NIGHT0.values()]
     got = await _compile_live(monkeypatch, name, texts)
     for label, (text, expected) in cases.NIGHT0.items():
@@ -540,7 +543,7 @@ async def test_live_night0_rules_equal_the_published_json(monkeypatch, name):
 async def test_live_tricky_texts(monkeypatch, name):
     """All eight in one call, as one ruleset: free tiers allow few calls a minute."""
     if not _has_key(name):
-        pytest.skip(f"no API key for {name}")
+        pytest.skip(f"live test: set NIGHTWATCH_LIVE=1 and a key for {name}")
     got = await _compile_live(monkeypatch, name, [text for text, _ in cases.TRICKY.values()])
     wrong = {label: got[text] for label, (text, expected) in cases.TRICKY.items()
              if got[text] is None or not cases.same_rule(got[text], expected)}

@@ -32,14 +32,16 @@ Both providers are called over plain HTTPS with `httpx`.
 
 | Variable | Meaning |
 |---|---|
-| `GEMINI_API_KEY`, `GROQ_API_KEY` | keys; a provider without a key is skipped |
+| `GROQ_API_KEY`, `GEMINI_API_KEY` | keys (`GROQ_KEY`, `GEMINI_KEY` are accepted too); a provider without a key is skipped |
 | `LLM_ORDER` | provider order, default `groq,gemini` |
-| `GROQ_MODEL` | one model id or a comma-separated list, default `openai/gpt-oss-120b,openai/gpt-oss-20b` |
-| `GEMINI_MODEL` | same, default `gemini-3.5-flash-lite,gemini-3.1-flash-lite` |
+| `GROQ_MODEL` | one model id or a comma-separated list, default `openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b` |
+| `GEMINI_MODEL` | same, default `gemini-3.5-flash-lite,gemini-3-flash-preview,gemini-3.1-flash-lite` |
 | `GROQ_REASONING_EFFORT`, `GEMINI_THINKING_LEVEL`, `GEMINI_THINKING_BUDGET`, `GEMINI_TEMPERATURE` | optional; sent only when set |
 
-Each model has its own free-tier rate-limit bucket, so a provider is a list of
-models: a 429 on one rests that model for 20 s and the call moves on to the next.
+Free tiers are small: on Groq one ruleset is about 4,000 tokens and each model allows
+8,000 tokens a minute. So a provider is a list of models, each with its own
+rate-limit bucket. A 429 rests that model for exactly as long as the reply says and
+the call moves on to the next; a rest that ends inside the budget is waited out.
 
 For local runs put them in `.env` (never committed). With no key at all, a ruleset
 that has enabled rules gets the 422 and the night runs on its default.
@@ -59,7 +61,8 @@ slowest response.
 
 `tests/live_compile.py` calls the real providers: Night 0 rules next to the
 published JSON, eight tricky texts, and the latency of a five-rule ruleset.
-The live tests in `tests/test_compiler.py` are skipped when no key is set.
+The live tests in `tests/test_compiler.py` run only with `NIGHTWATCH_LIVE=1` and a key,
+so a plain `pytest` never spends quota.
 
 ## Layout
 

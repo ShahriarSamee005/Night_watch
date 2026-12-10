@@ -157,27 +157,36 @@ async def _translate(texts: list[str], deadline: float) -> None:
     pending = list(texts)
     problems: dict[str, list[str]] = {}             # text -> what was wrong with the last translation
     spare: dict[str, tuple[int, dict]] = {}         # text -> (warnings, usable rule) kept in case nothing better comes
-    replies, failed = 0, set()
+    replies = 0
+    used: dict[str, int] = {}                       # attempts per "kind:model" entry in this ruleset
 
     while pending and replies < config.LLM_MAX_REPLIES:
-        if deadline - loop.time() < config.LLM_MIN_ATTEMPT_S:
+        left = deadline - loop.time()
+        if left < config.LLM_MIN_ATTEMPT_S:
             break
-        names = [name for name in llm.providers() if name not in failed]
-        if not names:
+        candidates = [name for name in llm.providers() if used.get(name, 0) < config.LLM_MAX_TRIES_PER_MODEL]
+        if not candidates:
             break
-        # A re-ask goes to the next provider when there is one: a second opinion.
-        name = names[replies % len(names)]
+        # The least used entry that is not resting: a failure hands over at once, and a re-ask
+        # goes to another model when there is one (a second opinion).
+        ready = sorted((name for name in candidates if llm.ready_in(name) <= 0), key=lambda name: used.get(name, 0))
+        if not ready:
+            wait = min(llm.ready_in(name) for name in candidates)
+            if wait + config.LLM_MIN_ATTEMPT_S > left:
+                break
+            await asyncio.sleep(wait + 0.05)        # a rate limit that ends within the budget is worth the wait
+            continue
+        name = ready[0]
+        used[name] = used.get(name, 0) + 1
         notes = {index: problems[text] for index, text in enumerate(pending) if text in problems}
         try:
             raw = await llm.complete(name, system, prompt.user_prompt(pending, notes), config.LLM_PROVIDER_TIMEOUT_S)
         except llm.ProviderError as exc:
             log.warning("compile: %s", exc)
-            failed.add(name)
             continue
         items = _parse_reply(raw, len(pending))
-        if items is None:
-            log.warning("compile: %s did not reply with usable JSON: %.200s", name, raw)
-            failed.add(name)
+        if not items:
+            log.warning("compile: %s did not reply with usable JSON: %.300s", name, raw)
             continue
         replies += 1
 
@@ -185,9 +194,13 @@ async def _translate(texts: list[str], deadline: float) -> None:
         for index, text in enumerate(pending):
             compiled, hard, soft = _assemble(text, items.get(index))
             if hard:
+                log.info("compile: %s gave an unusable rule (%s): %s", name, "; ".join(hard),
+                         json.dumps(items.get(index), ensure_ascii=False))
                 problems[text] = hard
                 still.append(text)
             elif soft:
+                log.info("compile: %s gave a doubtful rule (%s): %s", name, "; ".join(soft),
+                         json.dumps(compiled, ensure_ascii=False))
                 if text not in spare or len(soft) < spare[text][0]:
                     spare[text] = (len(soft), compiled)
                 problems[text] = soft
@@ -210,30 +223,40 @@ def _accept(text: str, compiled: dict, source: str) -> None:
     log.info("compiled (%s) %.60s... -> %s", source, text, json.dumps(compiled, ensure_ascii=False))
 
 
+def _json_objects(raw: str):
+    """Every JSON object in the reply, outermost first. Survives stray text, wrappers and a cut-off end."""
+    decoder = json.JSONDecoder()
+    at = raw.find("{")
+    while at != -1:
+        try:
+            value, end = decoder.raw_decode(raw, at)
+        except ValueError:
+            at = raw.find("{", at + 1)              # broken here: look inside for whole objects
+            continue
+        yield value
+        at = raw.find("{", end)
+
+
 def _parse_reply(raw: str, count: int) -> dict[int, dict] | None:
-    """index -> the model's rule object, or None when the reply is not usable JSON."""
-    start, end = raw.find("{"), raw.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(raw[start:end + 1])
-    except ValueError:
-        return None
-    rules = data.get("rules") if isinstance(data, dict) else None
-    if rules is None and isinstance(data, dict) and "when" in data and count == 1:
-        rules = [data]
-    if not isinstance(rules, list):
+    """index -> the model's rule object, or None when the reply holds no rule at all."""
+    found: list[dict] = []
+    for value in _json_objects(raw):
+        if not isinstance(value, dict):
+            continue
+        if isinstance(value.get("rules"), list):
+            found += [item for item in value["rules"] if isinstance(item, dict)]
+        elif "when" in value:
+            found.append(value)                     # a bare rule: a reply for one rule, or a salvaged piece
+    if not found:
         return None
     items: dict[int, dict] = {}
-    for position, item in enumerate(rules):
-        if not isinstance(item, dict):
-            continue
+    for position, item in enumerate(found):
         index = item.get("index", position)
         if isinstance(index, str) and index.isdigit():
             index = int(index)
         if check.is_whole(index) and 0 <= index < count and index not in items:
             items[index] = item
-    return items
+    return items or None
 
 
 def _assemble(text: str, item) -> tuple[dict | None, list[str], list[str]]:
