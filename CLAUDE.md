@@ -10,3 +10,5 @@ PDF wins.
 - Every A10 assumption lives in one function or one config flag.
 - At the end of each phase: run pytest and tests/replay.py, show the
   checkpoint items, commit, push, and STOP. Do not start the next phase.
+- Switching sessions: docs/handoff.md has the current state (done, verified,
+  left to do). Read it first and keep it up to date at the end of each phase.

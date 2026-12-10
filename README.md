@@ -46,6 +46,21 @@ the call moves on to the next; a rest that ends inside the budget is waited out.
 For local runs put them in `.env` (never committed). With no key at all, a ruleset
 that has enabled rules gets the 422 and the night runs on its default.
 
+## Decisions
+
+Where the documents leave a choice open, this is what the service does. Each
+one is a constant in `app/config.py` or one function.
+
+| # | Decision | Where |
+|---|---|---|
+| 1 | Several non-stop rules match: the most severe decision wins (DECLINE > HOLD > APPROVE) | `DECISION_SEVERITY`, `combine_matches()` |
+| 2 | `reason_codes`: matched reasons in evaluation order, duplicates removed, `NONE` dropped when another reason is present, all `NONE` gives `["NONE"]`; no match gives the default reason | `combine_matches()` |
+| 3 | Duplicates compare the whole event except `received_at`; same gives the stored response, different gives 409 `PAYLOAD_MISMATCH` | `PAYLOAD_IGNORED_KEYS`, `payload_key()` |
+| 4 | Gap: every missing seq is given up `gap_timeout_ms` (1500) after the first later seq arrived; one wait in total | `Sequencer._schedule()` |
+| 5 | If the model's answer is still doubtful after one re-ask, the best structurally valid answer is used and logged; 422 only when a rule has no usable answer | `LLM_MAX_REPLIES`, `_translate()` |
+| 6 | Disabled rules are never compiled | `compile_ruleset()` |
+| 7 | Global cache by sha256 of the rule text; compiling only on `SESSION_START` and `RULES_UPDATE`; one call per ruleset for all new rules; a 429 is waited out when it ends inside the 6.5 s budget, otherwise the next model is tried | `COMPILE_BUDGET_S`, `GROQ_MODEL`, `GEMINI_MODEL`, `LLM_ORDER` |
+
 ## Test
 
 ```
