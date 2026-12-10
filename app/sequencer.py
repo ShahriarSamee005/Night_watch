@@ -33,6 +33,10 @@ def payload_equal(a: dict, b: dict) -> bool:
     return payload_key(a) == payload_key(b)
 
 
+# If both processing and its fallback raise: a well-formed answer, so the night never stalls.
+LAST_RESORT = (200, {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []})
+
+
 class _Pending:
     __slots__ = ("event", "key", "future", "arrived")
 
@@ -122,7 +126,11 @@ class Sequencer:
                         result = await self._process(entry.event)
                     except Exception:  # never a 500, never a stuck request
                         log.exception("processing failed for seq %s", seq)
-                        result = self._fallback(entry.event)
+                        try:
+                            result = self._fallback(entry.event)
+                        except Exception:  # even the fallback failed: still answer, still move on
+                            log.exception("fallback failed for seq %s", seq)
+                            result = LAST_RESORT
                     self.responses[seq] = result
                     self.payloads[seq] = entry.key
                     del self.pending[seq]

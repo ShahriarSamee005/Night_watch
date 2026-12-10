@@ -221,3 +221,74 @@ def test_minutes_and_calendar_days():
     # One minute past midnight is already the next calendar day in Dhaka.
     assert calendar_days(parse_date("2026-12-10"), parse_ts("2026-12-11T00:01:00+06:00")) == 1
     assert calendar_days(parse_date("2026-12-10"), parse_ts("2026-12-10T23:59:59+06:00")) == 0
+
+
+# --- never a 500, never the framework's own 422 ------------------------------
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "text/plain"}, {"Content-Type": "application/xml"}])
+async def test_bad_json_is_400_malformed_json_whatever_the_content_type(client, headers):
+    for raw in (b"{not json", b"", b'{"seq": "1"'):
+        response = await client.post("/decide", content=raw, headers=headers)
+        assert (response.status_code, response.json()) == (400, {"error": "MALFORMED_JSON"})
+
+
+async def test_no_code_path_returns_a_500(client, monkeypatch):
+    import app.main as main
+    from app import pipeline
+    from tests.conftest import login, session_start
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    # A failure while checking the request is a 400.
+    monkeypatch.setattr(main, "validate_event", boom)
+    response = await client.post("/decide", json=session_start("S-500"))
+    assert (response.status_code, response.json()) == (400, {"error": "INVALID_FIELD"})
+    monkeypatch.undo()
+
+    # A failure while processing still gets a normal answer, and the night goes on.
+    assert (await client.post("/decide", json=session_start("S-500"))).status_code == 200
+    monkeypatch.setattr(pipeline, "_decide_money", boom)
+    monkeypatch.setattr(pipeline, "plain_ack", boom)
+    response = await client.post("/decide", json=login("S-500", 2))
+    assert response.status_code in (200, 400)
+    monkeypatch.undo()
+    assert (await client.post("/decide", json=login("S-500", 3))).status_code == 200
+
+    # A failure in the sequencer itself is still not a 500.
+    monkeypatch.setattr(main.registry, "get", boom)
+    response = await client.post("/decide", json=login("S-500", 4))
+    assert response.status_code == 400
+    # Unknown routes and methods are the framework's 404/405, not a 500.
+    assert (await client.get("/decide")).status_code == 405
+    assert (await client.get("/nope")).status_code == 404
+
+
+def test_no_api_key_is_committed_and_env_is_ignored():
+    import re
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    assert ".env" in (root / ".gitignore").read_text(encoding="utf-8").split()
+    listed = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True)
+    if listed.returncode != 0:
+        pytest.skip("not a git checkout")
+    files = listed.stdout.split("\n")
+    assert not any(Path(f).name.startswith(".env") for f in files if f)
+    secret = re.compile(r"gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_\-]{30,}")
+    for name in files:
+        path = root / name
+        if name and path.is_file() and path.suffix not in (".pdf", ".png", ".jpg"):
+            assert not secret.search(path.read_text(encoding="utf-8", errors="ignore")), name
+
+
+def test_deploy_files_match_the_tested_python_and_never_set_fixtures():
+    import sys
+    from pathlib import Path
+    root = Path(__file__).parent.parent
+    docker = (root / "Dockerfile").read_text(encoding="utf-8")
+    assert f"FROM python:{sys.version_info.major}.{sys.version_info.minor}-slim" in docker
+    for name in ("Dockerfile", "render.yaml"):
+        assert "NIGHTWATCH_RULE_FIXTURES" not in (root / name).read_text(encoding="utf-8"), name
+    for path in (root / "app").rglob("*.py"):
+        assert "NIGHTWATCH_RULE_FIXTURES" not in path.read_text(encoding="utf-8"), path

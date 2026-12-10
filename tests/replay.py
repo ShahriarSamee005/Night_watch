@@ -299,6 +299,11 @@ def main() -> None:
     parser.add_argument("--stagger-ms", type=float, default=50.0,
                         help="gap between sends inside a concurrent block")
     args = parser.parse_args()
+    import os
+    if os.environ.get("NIGHTWATCH_RULE_FIXTURES"):
+        print("!" * 78 + "\n!! WARNING: NIGHTWATCH_RULE_FIXTURES is set. It is a test-only variable and the\n"
+              "!! service ignores it: rules are compiled by the real compiler. Unset it.\n" + "!" * 78,
+              file=sys.stderr)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")

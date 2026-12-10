@@ -153,9 +153,20 @@ async def test_several_matches_most_severe_wins_and_reasons_keep_order_without_d
         rule("R-3", ALWAYS, decision="HOLD", reason="ACCOUNT_TAKEOVER", priority=30),
         rule("R-4", ALWAYS, decision="APPROVE", reason="NONE", priority=40)))
     expect(await body(client, transfer(SID, 2, amount=500)),
-           "DECLINE", ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "NONE"], ["R-1", "R-2", "R-3", "R-4"], [], 80000)
+           "DECLINE", ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY"], ["R-1", "R-2", "R-3", "R-4"], [], 80000)
     expect(await body(client, transfer(SID, 3, amount=499)),
-           "HOLD", ["ACCOUNT_TAKEOVER", "NONE"], ["R-1", "R-3", "R-4"], [], 79501)
+           "HOLD", ["ACCOUNT_TAKEOVER"], ["R-1", "R-3", "R-4"], [], 79501)
+
+
+async def test_none_is_dropped_from_reason_codes_when_a_real_reason_matched(client):
+    await start(client, ruleset(
+        rule("R-A", ALWAYS, decision="APPROVE", reason="NONE", priority=10),
+        rule("R-H", leaf("event.amount", "gte", 500), decision="HOLD", reason="ACCOUNT_TAKEOVER", priority=20),
+        rule("R-A2", ALWAYS, decision="APPROVE", reason="NONE", priority=30)))
+    expect(await body(client, transfer(SID, 2, amount=500)),
+           "HOLD", ["ACCOUNT_TAKEOVER"], ["R-A", "R-H", "R-A2"], [], 79500)
+    # Every matched reason is NONE: reason_codes is ["NONE"].
+    expect(await body(client, transfer(SID, 3, amount=100)), "APPROVE", ["NONE"], ["R-A", "R-A2"], [], 79400)
 
 
 async def test_rule_order_is_priority_then_id_by_codepoint_and_disabled_rules_are_skipped(client):
@@ -375,3 +386,21 @@ async def test_night0_rule_texts_compile_from_the_fixture(client):
     assert (live.rules[0].decision, live.rules[0].freeze, live.rules[0].stop) == ("DECLINE", True, True)
     assert (live.rules[1].decision, live.rules[1].freeze, live.rules[1].stop) == ("HOLD", False, False)
     assert bodies[5]["facts"]["counterparty.is_new"] is True
+
+
+async def test_duplicate_session_start_returns_the_stored_ack_and_resets_nothing(client):
+    rules = ruleset(rule("R-H", leaf("event.amount", "gte", 500), decision="HOLD", reason="ACCOUNT_TAKEOVER"))
+    first = await post(client, session_start(SID, ruleset=rules))
+    assert (first.status_code, first.json()) == (200, PLAIN_ACK)
+    expect(await body(client, transfer(SID, 2, amount=1000)), "HOLD", ["ACCOUNT_TAKEOVER"], ["R-H"], [], 79000)
+    session = registry.get(SID)
+    before = (dict(session.ledger.available), len(session.history), session.ruleset, session.sequencer.next_expected)
+
+    again = await post(client, session_start(SID, ruleset=rules))
+    assert again.status_code == 200 and again.content == first.content
+    assert registry.get(SID) is session
+    assert (dict(session.ledger.available), len(session.history), session.ruleset,
+            session.sequencer.next_expected) == before
+    # Balance, rules and history carry on from where they were.
+    expect(await body(client, transfer(SID, 3, amount=600)), "HOLD", ["ACCOUNT_TAKEOVER"], ["R-H"], [], 78400)
+    assert [r.seq for r in session.history] == [1, 2, 3]

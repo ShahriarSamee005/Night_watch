@@ -44,13 +44,16 @@ def combine_matches(matched: list) -> tuple[str, list[str]]:
 
     The most severe decision wins (DECLINE > HOLD > APPROVE). reason_codes are
     the reasons of all matched rules in evaluation order, duplicates removed.
+    "NONE" is dropped when any other reason is present; if every matched
+    reason is "NONE", reason_codes is ["NONE"].
     """
     decision = max((rule.decision for rule in matched), key=config.DECISION_SEVERITY.__getitem__)
     reasons: list[str] = []
     for rule in matched:
         if rule.reason not in reasons:
             reasons.append(rule.reason)
-    return decision, reasons
+    real = [reason for reason in reasons if reason != "NONE"]
+    return decision, real or ["NONE"]
 
 
 async def process_event(session, event: dict) -> tuple[int, dict]:
