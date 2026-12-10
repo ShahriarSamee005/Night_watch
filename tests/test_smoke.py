@@ -52,13 +52,27 @@ def test_session_id_is_rewritten_without_touching_the_file():
     assert event["session_id"] == "S-014"
 
 
-async def test_one_log_line_per_event_without_event_text(client, caplog):
+async def test_one_log_line_per_event_without_event_text(client):
     import logging
     from tests.conftest import session_start, transfer
-    with caplog.at_level(logging.INFO, logger="nightwatch.main"):
+
+    lines = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    logger = logging.getLogger("nightwatch.main")
+    handler, level = Collect(), logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
         await client.post("/decide", json=session_start("S-LOG"))
         await client.post("/decide", json=dict(transfer("S-LOG", 2, amount=10), memo="SECRET-MEMO-TEXT"))
-    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("event ")]
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(level)
+    lines = [line for line in lines if line.startswith("event ")]
     assert len(lines) == 2
     assert "session=S-LOG seq=2 type=TRANSFER status=200" in lines[1]
     assert "SECRET-MEMO-TEXT" not in " ".join(lines)
