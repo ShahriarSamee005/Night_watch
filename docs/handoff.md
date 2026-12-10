@@ -1,8 +1,15 @@
 # Night Watch: handoff for a new Claude session
 
-Last updated: 10 Dec 2026, 9:17 PM Bangladesh time. Live at
-https://night-watch-jai6.onrender.com (Render, native Python). Latest commit on
-`main`, pushed to `origin` (github.com/ShahriarSamee005/Night_watch).
+Last updated: 10 Dec 2026, 9:28 PM Bangladesh time.
+
+- Status: ALL PHASES (0 to 5) DONE. Coding has stopped. The service is live.
+- Live: https://night-watch-jai6.onrender.com (Render, native Python, free
+  plan, one instance, auto-deploys every push to `main`).
+- Repo: github.com/ShahriarSamee005/Night_watch (public). Deployed commit:
+  `7c881dd`.
+- Do NOT push or redeploy after 10:00 PM on 10 Dec. Every push restarts the
+  service and clears its in-memory nights and rule cache. The service must
+  stay up until 12 Dec, 10:00 PM.
 
 Read this file, then `CLAUDE.md`, then `docs/phase.md` Part A (binding). If any
 of them conflicts with a PDF in `problem_set/`, the PDF wins.
@@ -36,54 +43,54 @@ Deadlines (Bangladesh time, 10 Dec 2026):
 | audit (sections A, B, C): no failing item | done | `3185970` |
 | 5 per-event log line, live replay, four edge nights (`tests/test_edge_nights.py`) | done | see git log |
 
-Last verified results (9:07 PM):
+Last verified results (9:21 PM):
 
-- pytest: 376 passed, 4 skipped (the opt-in live tests).
-- Night 0 replay, fixtures off, real compiler: 7 of 7 in wave order and file
-  order, for both `LLM_ORDER=groq,gemini` and `gemini,groq`.
-- Seq 6: HOLD, `["ACCOUNT_TAKEOVER"]`, `["R-ATO-03"]`, `[]`, balance 65000,
-  facts `f.mins_since_sim_swap` 15, `counterparty.is_new` true,
+- pytest: 381 passed, 4 skipped (the opt-in live tests), with and without
+  `-p no:logging`.
+- Live URL: `/health` 200; Night 0 7 of 7 in wave order and in file order;
+  30 copies in parallel 210 of 210, max latency under 0.5 s; bad JSON 400.
+- Live edge night (9:15 PM): duplicate, `PAYLOAD_MISMATCH`, lost seq answered
+  after about 1.6 s, late copy `STALE_SEQ`, out of order, `INSUFFICIENT_FUNDS`,
+  400s, and the night carries on after a 400.
+- Local, fixtures off, real compiler: 7 of 7 for both `LLM_ORDER=groq,gemini`
+  and `gemini,groq`. Seq 6: HOLD, `["ACCOUNT_TAKEOVER"]`, `["R-ATO-03"]`, `[]`,
+  balance 65000, facts `f.mins_since_sim_swap` 15, `counterparty.is_new` true,
   `f.out_count_10m` 0, `f.failed_logins_45m` 2.
-- 30 parallel copies: 210 of 210, max latency about 90 ms.
 - Live compile check: Night 0 rules equal the published JSON on both
   providers; 8 tricky texts: Gemini 8 of 8, Groq 7 of 8. The Groq miss
   ("equals the number 1") got a prompt fix that was NOT re-run live.
+- Audit (sections A, B, C of the user's audit prompt): no failing item. Two
+  deliberate differences from its section A: the Gemini default model list
+  (gemini-3.6-flash timed out tonight) and one LLM call per ruleset instead
+  of one per rule (Groq's 8,000 tokens a minute).
 
 ## 3. What is left
 
-Live checks at 9:15 PM against the Render URL: Night 0 7 of 7 in both orders,
-210 of 210 in parallel, and an edge night (duplicate, changed payload, lost
-seq, late copy, out of order, bad input) all as expected. After any redeploy,
-re-run the replay. Remaining: pinger, submission, no push after 10:00 PM.
+Nothing on the code side. On the user's side:
 
-On the user's side (most urgent):
+1. A pinger on `/health` every 5 minutes until 12 Dec, 10:00 PM. Point it at
+   `/health`, not `/`.
+2. The video (2 to 3 minutes: architecture, ordering, rule compiler).
+3. Submit the form by 9:50 PM with the live URL and the repo URL.
 
-1. Render deploy. Their form: native Python 3 runtime, build
-   `pip install -r requirements.txt`, start
-   `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`, free plan,
-   Singapore, health check `/health`, one instance.
-2. Render env vars: `GROQ_API_KEY`, `GEMINI_API_KEY`, `LLM_ORDER=groq,gemini`,
-   `PYTHON_VERSION=3.12.10`. Leave `GROQ_MODEL` and `GEMINI_MODEL` unset, or
-   paste the full comma lists from section 5. Never a single model.
-3. A pinger on `/health` every 5 minutes, so the free instance does not sleep
-   and lose its in-memory nights and rule cache.
-4. Submit by 9:50 PM.
+Things a new session should know:
 
-On Claude's side:
-
-1. As soon as there is a Render URL, replay against it:
-   `.venv\Scripts\python -m tests.replay tests/nights/night0.json --base-url https://<host>`
-   plus `--file-order` and `--repeat 3 --parallel 10`.
-2. Phase 5, only when the user says "Start Phase 5", and cut to what protects
-   the score: one log line per event (session, seq, type, status, decision,
-   ms); a few edge nights through the replay script (lost seq, duplicate with
-   changed payload, frozen account, hold capacity across the hour).
-3. Not verified: the Docker build has never been run (no local Docker). The
-   user is deploying the native Python route, so it is not on the critical
-   path.
-
-Open question: the user's pasted fix list mentioned "section B and C of an
-earlier audit prompt". No such prompt was ever given. Ignore unless pasted.
+- `GET /` returns 404 `{"detail":"Not Found"}`. That is expected: only
+  `/health` and `/decide` exist. Do not "fix" it.
+- Render env: `GROQ_API_KEY`, `GEMINI_API_KEY`, `LLM_ORDER=groq,gemini`,
+  `PYTHON_VERSION=3.12.10`. `docs/phase.md` says `gemini,groq`; `groq,gemini`
+  was kept on purpose (Gemini gave 503s and timeouts tonight).
+- To check the live service:
+  `.venv\Scripts\python -m tests.replay tests/nights/night0.json --base-url https://night-watch-jai6.onrender.com`
+  (add `--file-order`, or `--repeat 3 --parallel 10`). A `SESSION_START` of
+  1 to 3 s means a fresh process compiling; about 0.1 s means a warm cache.
+- Never verified: the Docker build (no local Docker; the deploy is native
+  Python, so it is not used).
+- Known risk: free LLM quota. Many different rulesets in one minute can leave
+  some nights with a 422 and their default rule.
+- If the user asks for a code change before 10:00 PM: keep it tiny, run
+  pytest, push once, wait for Render, re-run the live replay. After 10:00 PM:
+  no pushes at all.
 
 ## 4. How the service works
 
