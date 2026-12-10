@@ -34,7 +34,7 @@ Deadlines (Bangladesh time, 10 Dec 2026):
 | 4 rule compiler (Groq + Gemini) | done, verified live | `5a1c6ca`, `2ac13a1` |
 | quick fixes before deploy | done | `77dea94` |
 | audit (sections A, B, C): no failing item | done | `3185970` |
-| 5 per-event log line, live replay, live edge night | done (cut-down) | see git log |
+| 5 per-event log line, live replay, four edge nights (`tests/test_edge_nights.py`) | done | see git log |
 
 Last verified results (9:07 PM):
 

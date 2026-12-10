@@ -79,6 +79,9 @@ published JSON, eight tricky texts, and the latency of a five-rule ruleset.
 The live tests in `tests/test_compiler.py` run only with `NIGHTWATCH_LIVE=1` and a key,
 so a plain `pytest` never spends quota.
 
+Four small edge nights with hand-derived answers (ledger, hold capacity,
+delivery, rules) are in `tests/test_edge_nights.py`.
+
 ## Layout
 
 | Module | Job |
