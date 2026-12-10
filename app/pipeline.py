@@ -43,13 +43,16 @@ def combine_matches(matched: list) -> tuple[str, list[str]]:
     """A10: several matched rules -> (decision, reason_codes).
 
     The most severe decision wins (DECLINE > HOLD > APPROVE). reason_codes are
-    the reasons of all matched rules in evaluation order, duplicates removed.
-    "NONE" is dropped when any other reason is present; if every matched
+    the reasons of the matched rules whose decision is the winning one, in
+    evaluation order, duplicates removed (confirmed by the organizers).
+    "NONE" is dropped when any other reason is present; if every such
     reason is "NONE", reason_codes is ["NONE"].
     """
     decision = max((rule.decision for rule in matched), key=config.DECISION_SEVERITY.__getitem__)
     reasons: list[str] = []
     for rule in matched:
+        if rule.decision != decision:
+            continue
         if rule.reason not in reasons:
             reasons.append(rule.reason)
     real = [reason for reason in reasons if reason != "NONE"]

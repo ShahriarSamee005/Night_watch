@@ -146,14 +146,14 @@ async def test_a_matching_stop_rule_ends_evaluation_and_a_non_matching_one_does_
     expect(await body(client, transfer(SID, 4, amount=99)), "APPROVE", ["NONE"], [], [], 78901)
 
 
-async def test_several_matches_most_severe_wins_and_reasons_keep_order_without_duplicates(client):
+async def test_several_matches_most_severe_wins_and_only_its_rules_give_reasons(client):
     await start(client, ruleset(
         rule("R-1", ALWAYS, decision="HOLD", reason="ACCOUNT_TAKEOVER", priority=10),
         rule("R-2", leaf("event.amount", "gte", 500), decision="DECLINE", reason="MULE_ACTIVITY", priority=20),
         rule("R-3", ALWAYS, decision="HOLD", reason="ACCOUNT_TAKEOVER", priority=30),
         rule("R-4", ALWAYS, decision="APPROVE", reason="NONE", priority=40)))
     expect(await body(client, transfer(SID, 2, amount=500)),
-           "DECLINE", ["ACCOUNT_TAKEOVER", "MULE_ACTIVITY"], ["R-1", "R-2", "R-3", "R-4"], [], 80000)
+           "DECLINE", ["MULE_ACTIVITY"], ["R-1", "R-2", "R-3", "R-4"], [], 80000)
     expect(await body(client, transfer(SID, 3, amount=499)),
            "HOLD", ["ACCOUNT_TAKEOVER"], ["R-1", "R-3", "R-4"], [], 79501)
 

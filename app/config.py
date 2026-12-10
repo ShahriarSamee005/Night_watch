@@ -71,8 +71,9 @@ GEMINI_THINKING_LEVEL = os.environ.get("GEMINI_THINKING_LEVEL", "").strip()     
 GEMINI_THINKING_BUDGET = os.environ.get("GEMINI_THINKING_BUDGET", "").strip()   # 2.5 models only, e.g. 0
 
 # --- A10 assumptions -------------------------------------------------------
-# Several non-stop rules match: most severe decision wins, reasons of all
-# matched rules in evaluation order, duplicates removed. -> combine_matches()
+# Several non-stop rules match: most severe decision wins, reasons of the
+# matched rules with that decision in evaluation order, duplicates removed.
+# -> combine_matches()
 MULTI_MATCH_POLICY = "most_severe"
 DECISION_SEVERITY = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
 
