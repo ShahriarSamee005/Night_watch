@@ -158,7 +158,7 @@ async def test_two_sessions_interleaved_do_not_affect_each_other(client):
         timed_post(client, login("S-A", 2), 0.3, zero))
     assert b2[0].status_code == 200 and b3[0].status_code == 200
     assert b2[1] < 0.25 and b3[1] < 0.25, "S-B is not delayed by the gap in S-A"
-    assert held_a[0].status_code == 200 and 0.29 <= held_a[1] < 0.6
+    assert held_a[0].status_code == 200 and 0.27 <= held_a[1] < 0.6     # a sleep may wake a tick early
     assert seqs(registry.get("S-A")) == [1, 2, 3]
     assert seqs(registry.get("S-B")) == [1, 2, 3]
     # The same seq and the same account id mean nothing across nights.

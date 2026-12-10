@@ -4,21 +4,27 @@ compile_ruleset() turns the ruleset JSON of a SESSION_START or RULES_UPDATE
 into a LiveRuleset the pipeline can run, or returns None when it cannot
 (-> 422 COMPILATION_FAILED).
 
-Until the LLM compiler of Phase 4 exists, a rule's compiled form comes from:
-  1. a "compiled" list carried in the ruleset itself (tests), matched by id;
-  2. the text cache, which a fixture file can preload (dev and tests).
-The cache is keyed by the rule TEXT, never by rule id.
+How a text is compiled:
+  1. A global cache keyed by sha256(text), never by rule id. A text is
+     translated once for the life of the process, whatever night says it.
+  2. All cache misses of a ruleset go to an LLM in ONE call, by index.
+     Providers are tried in order; a failure moves on to the next at once.
+  3. outcome.py reads decision, reason, freeze and stop from the text itself
+     and overrides the model. check.py rejects rules that cannot run and
+     asks once more when the literals of text and rule do not line up.
+  4. Nights that say the same text at the same moment share one call.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from .. import keywords
+from .. import config, keywords
 from ..evaluator import fact_names
+from . import check, llm, outcome, prompt
 
 log = logging.getLogger("nightwatch.compiler")
 
@@ -45,6 +51,8 @@ class LiveRuleset:
 
 # sha256(text) -> {"when": ..., "then": {...}, "stop": ...}
 _cache: dict[str, dict] = {}
+# sha256(text) -> the task that is translating it right now
+_inflight: dict[str, asyncio.Task] = {}
 
 
 def _text_key(text: str) -> str:
@@ -57,14 +65,6 @@ def cache_put(text: str, compiled: dict) -> None:
 
 def cache_get(text: str) -> dict | None:
     return _cache.get(_text_key(text))
-
-
-def load_fixture_file(path: str | Path) -> int:
-    """Preload the text cache from a JSON list of {"text", "when", "then", "stop"}."""
-    entries = json.loads(Path(path).read_text(encoding="utf-8"))
-    for entry in entries:
-        cache_put(entry["text"], {k: entry[k] for k in ("when", "then", "stop")})
-    return len(entries)
 
 
 def default_only(ruleset: dict) -> LiveRuleset:
@@ -81,24 +81,28 @@ def _build_rule(meta: dict, compiled: dict) -> Rule:
                 freeze=then.get("freeze") is True, stop=compiled.get("stop") is True)
 
 
-async def compile_ruleset(ruleset: dict) -> LiveRuleset | None:
-    """Compile every enabled rule. None means the whole ruleset failed."""
-    carried = {}
-    for item in ruleset.get("compiled") or []:
-        if isinstance(item, dict) and isinstance(item.get("id"), str):
-            carried[item["id"]] = item
+async def compile_ruleset(ruleset: dict, reply_by: float | None = None) -> LiveRuleset | None:
+    """Compile every enabled rule. None means the whole ruleset failed.
 
+    `reply_by` is a loop time: the answer must be decided by then, even if the
+    request already spent part of its 8 seconds waiting for its turn.
+    """
     live = default_only(ruleset)
-    for meta in ruleset["rules"]:
-        if not meta["enabled"]:
-            continue                                    # a disabled rule is skipped completely
-        compiled = carried.get(meta["id"]) or cache_get(meta["text"])
-        if compiled is None:
-            log.warning("cannot compile ruleset %s: no compiled form for one rule", live.version)
-            return None
+    enabled = [meta for meta in ruleset["rules"] if meta["enabled"]]    # a disabled rule is skipped completely
+    texts = list(dict.fromkeys(meta["text"] for meta in enabled))
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + config.COMPILE_BUDGET_S
+    if reply_by is not None:
+        deadline = min(deadline, reply_by)
+    if not await _ensure_compiled(texts, deadline):
+        log.warning("cannot compile ruleset %s", live.version)
+        return None
+
+    for meta in enabled:
         try:
-            live.rules.append(_build_rule(meta, compiled))
-        except (KeyError, TypeError):
+            live.rules.append(_build_rule(meta, cache_get(meta["text"])))
+        except (AttributeError, KeyError, TypeError):
             log.warning("cannot compile ruleset %s: unusable compiled rule", live.version)
             return None
 
@@ -109,3 +113,153 @@ async def compile_ruleset(ruleset: dict) -> LiveRuleset | None:
             if keywords.is_response_fact(name) and name not in live.fact_names:
                 live.fact_names.append(name)
     return live
+
+
+async def _ensure_compiled(texts: list[str], deadline: float) -> bool:
+    """True when every text is in the cache before the deadline."""
+    loop = asyncio.get_running_loop()
+    asked: set[str] = set()                 # texts this request already sent to a model itself
+    while True:
+        missing = [text for text in texts if cache_get(text) is None]
+        if not missing:
+            return True
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return False
+        waits = {_inflight[key] for text in missing if (key := _text_key(text)) in _inflight}
+        fresh = [text for text in missing if _text_key(text) not in _inflight and text not in asked]
+        if fresh and llm.providers() and remaining >= config.LLM_MIN_ATTEMPT_S:
+            asked.update(fresh)
+            work = loop.create_task(_translate_batch(fresh, deadline))
+            for text in fresh:
+                _inflight[_text_key(text)] = work
+            waits.add(work)
+        if not waits:
+            return False                    # nothing left to try or to wait for
+        # The work is never cancelled: a call that outlives this request still fills the cache.
+        await asyncio.wait(waits, timeout=remaining)
+
+
+async def _translate_batch(texts: list[str], deadline: float) -> None:
+    try:
+        await _translate(texts, deadline)
+    except Exception:
+        log.exception("rule translation failed")
+    finally:
+        for text in texts:
+            _inflight.pop(_text_key(text), None)
+
+
+async def _translate(texts: list[str], deadline: float) -> None:
+    """Fill the cache for as many of `texts` as possible. Starts no attempt after the deadline."""
+    loop = asyncio.get_running_loop()
+    system = prompt.system_prompt()
+    pending = list(texts)
+    problems: dict[str, list[str]] = {}             # text -> what was wrong with the last translation
+    spare: dict[str, tuple[int, dict]] = {}         # text -> (warnings, usable rule) kept in case nothing better comes
+    replies, failed = 0, set()
+
+    while pending and replies < config.LLM_MAX_REPLIES:
+        if deadline - loop.time() < config.LLM_MIN_ATTEMPT_S:
+            break
+        names = [name for name in llm.providers() if name not in failed]
+        if not names:
+            break
+        # A re-ask goes to the next provider when there is one: a second opinion.
+        name = names[replies % len(names)]
+        notes = {index: problems[text] for index, text in enumerate(pending) if text in problems}
+        try:
+            raw = await llm.complete(name, system, prompt.user_prompt(pending, notes), config.LLM_PROVIDER_TIMEOUT_S)
+        except llm.ProviderError as exc:
+            log.warning("compile: %s", exc)
+            failed.add(name)
+            continue
+        items = _parse_reply(raw, len(pending))
+        if items is None:
+            log.warning("compile: %s did not reply with usable JSON: %.200s", name, raw)
+            failed.add(name)
+            continue
+        replies += 1
+
+        still = []
+        for index, text in enumerate(pending):
+            compiled, hard, soft = _assemble(text, items.get(index))
+            if hard:
+                problems[text] = hard
+                still.append(text)
+            elif soft:
+                if text not in spare or len(soft) < spare[text][0]:
+                    spare[text] = (len(soft), compiled)
+                problems[text] = soft
+                still.append(text)
+            else:
+                _accept(text, compiled, name)
+        pending = still
+
+    for text in pending:
+        if text in spare:               # usable, but its literals do not all line up with the text
+            log.warning("compile: accepting a rule with open questions: %s", "; ".join(problems.get(text, [])))
+            _accept(text, spare[text][1], "spare")
+        else:
+            log.warning("compile: no usable rule for one text: %s", "; ".join(problems.get(text, ["no reply"])))
+
+
+def _accept(text: str, compiled: dict, source: str) -> None:
+    check.mark_undefined(compiled["when"])
+    cache_put(text, compiled)
+    log.info("compiled (%s) %.60s... -> %s", source, text, json.dumps(compiled, ensure_ascii=False))
+
+
+def _parse_reply(raw: str, count: int) -> dict[int, dict] | None:
+    """index -> the model's rule object, or None when the reply is not usable JSON."""
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1])
+    except ValueError:
+        return None
+    rules = data.get("rules") if isinstance(data, dict) else None
+    if rules is None and isinstance(data, dict) and "when" in data and count == 1:
+        rules = [data]
+    if not isinstance(rules, list):
+        return None
+    items: dict[int, dict] = {}
+    for position, item in enumerate(rules):
+        if not isinstance(item, dict):
+            continue
+        index = item.get("index", position)
+        if isinstance(index, str) and index.isdigit():
+            index = int(index)
+        if check.is_whole(index) and 0 <= index < count and index not in items:
+            items[index] = item
+    return items
+
+
+def _assemble(text: str, item) -> tuple[dict | None, list[str], list[str]]:
+    """(compiled rule, structural problems, literal warnings) for one model answer."""
+    if not isinstance(item, dict):
+        return None, ["no translation came back for this rule"], []
+    said = outcome.parse_outcome(text)
+    then = {}
+    for part in ("decision", "reason"):
+        model = item.get(part)
+        model = model.strip().upper() if isinstance(model, str) else model
+        if said[part] is not None and model != said[part]:
+            log.warning("compile: the text says %s %s, the model said %r; the text wins", part, said[part], model)
+        then[part] = said[part] if said[part] is not None else model
+    if item.get("freeze") is not None and item.get("freeze") != said["freeze"]:
+        log.warning("compile: the text says freeze %s, the model said %r; the text wins", said["freeze"],
+                    item.get("freeze"))
+    then["freeze"] = said["freeze"] and then["decision"] == "DECLINE"       # only a DECLINE rule can freeze
+    stop = item.get("stop")
+    if said["stop"] is not None:
+        if stop is not None and stop != said["stop"]:
+            log.warning("compile: the text says stop %s, the model said %r; the text wins", said["stop"], stop)
+        stop = said["stop"]
+
+    compiled = {"when": check.normalise(item.get("when")), "then": then, "stop": stop}
+    hard = check.structural_problems(compiled)
+    if hard:
+        return None, hard, []
+    return compiled, [], check.literal_warnings(text, compiled)

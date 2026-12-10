@@ -15,10 +15,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import compiler, features, keywords
+from app import features, keywords
 from app.facts import MISSING
 from app.pipeline import Record
-from tests.conftest import (PLAIN_ACK, card_txn, reads, ruleset, session_start, transfer)
+from tests.conftest import (PLAIN_ACK, card_txn, load_rule_fixture, reads, ruleset, session_start, transfer)
 from tests.replay import compare
 
 HERE = Path(__file__).parent
@@ -506,7 +506,7 @@ async def test_night0_end_to_end_matches_every_expected_response(client, file_or
     import asyncio
 
     from tests.replay import build_steps
-    compiler.load_fixture_file(HERE / "fixtures" / "night0_rules.json")
+    load_rule_fixture()
     night = json.loads((HERE / "nights" / "night0.json").read_text(encoding="utf-8"))
 
     async def deliver(delivery, delay=0.0):

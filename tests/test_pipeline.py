@@ -1,14 +1,13 @@
 """Pipeline, ledger and built-in facts (Problem Statement 10; docs/phase.md A5, A6, A10).
 
-Rules are carried pre-compiled in the ruleset ("compiled"); expected values
-are worked out by hand from the statement.
+Rule texts are already in the compiler's cache (tests/conftest.py rule());
+expected values are worked out by hand from the statement.
 """
 import asyncio
 from pathlib import Path
 
-from app import compiler
 from app.session import registry
-from tests.conftest import (PLAIN_ACK, beneficiary_add, bill_pay, card_txn, leaf, login, mfs_cashout, reads,
+from tests.conftest import (PLAIN_ACK, load_rule_fixture, beneficiary_add, bill_pay, card_txn, leaf, login, mfs_cashout, reads,
                             remittance, rule, rules_update, ruleset, salary, session_start, transfer, verdict)
 
 SID = "S-1"
@@ -366,7 +365,7 @@ async def test_a_disabled_rule_is_never_compiled(client):
 
 
 async def test_night0_rule_texts_compile_from_the_fixture(client):
-    assert compiler.load_fixture_file(Path(__file__).parent / "fixtures" / "night0_rules.json") == 3
+    assert load_rule_fixture() == 3
     import json
     night = json.loads((Path(__file__).parent / "nights" / "night0.json").read_text(encoding="utf-8"))
     bodies = [await body(client, delivery["event"]) for delivery in night["deliveries"]]

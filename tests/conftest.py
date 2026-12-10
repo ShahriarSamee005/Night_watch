@@ -3,14 +3,37 @@
 The async client talks to the app in-process, on the test's own event loop,
 so the sequencer's futures and timers behave as they do in production.
 """
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 
+from app import compiler
+from app.compiler import llm
 from app.main import app
 from app.session import registry
 
 PLAIN_ACK = {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}
 RULESET = {"version": "R-1", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": []}
+
+
+REAL_PROVIDERS = llm.providers     # the real function; tests see a stub unless marked live
+
+
+@pytest.fixture(autouse=True)
+def no_llm(request, monkeypatch):
+    """Tests never reach a real LLM unless they are marked live."""
+    if request.node.get_closest_marker("live") is None:
+        monkeypatch.setattr(llm, "providers", lambda: [])
+
+
+def load_rule_fixture(name: str = "night0_rules.json") -> int:
+    """Put pre-compiled rule texts into the compiler's cache: [{"text", "when", "then", "stop"}, ...]."""
+    entries = json.loads((Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8"))
+    for entry in entries:
+        compiler.cache_put(entry["text"], {k: entry[k] for k in ("when", "then", "stop")})
+    return len(entries)
 
 
 @pytest.fixture
@@ -36,21 +59,28 @@ def envelope(sid: str, seq: int, etype: str) -> dict:
     return {"session_id": sid, "seq": seq, "type": etype, "ts": ts(seq), "received_at": ts(seq)}
 
 
-# --- rulesets with pre-compiled rules (Rule Language 1.1) -------------------
+# --- rulesets whose rule texts are already in the compiler's cache ----------
 
 def rule(rule_id: str, when, decision: str = "HOLD", reason: str = "ACCOUNT_TAKEOVER",
          freeze: bool = False, stop: bool = False, priority: int = 10, enabled: bool = True):
-    """(rule as the grader sends it, the same rule compiled)."""
+    """(rule as the grader sends it, the same rule compiled).
+
+    The compiled form goes into the compiler's cache under the rule's text,
+    as if that text had been translated before. The text is unique per rule.
+    """
     then = {"decision": decision, "reason": reason}
     if freeze:
         then["freeze"] = True
-    return ({"id": rule_id, "priority": priority, "enabled": enabled, "text": f"spoken text of {rule_id}"},
-            {"id": rule_id, "when": when, "then": then, "stop": stop})
+    compiled = {"when": when, "then": then, "stop": stop}
+    text = f"spoken text of {rule_id}: " + json.dumps(compiled, sort_keys=True, ensure_ascii=False)
+    compiler.cache_put(text, compiled)
+    return ({"id": rule_id, "priority": priority, "enabled": enabled, "text": text},
+            {"id": rule_id, **compiled})
 
 
 def ruleset(*rules, default=("APPROVE", "NONE"), version: str = "R-T") -> dict:
     return {"version": version, "default": {"decision": default[0], "reason": default[1]},
-            "rules": [meta for meta, _ in rules], "compiled": [compiled for _, compiled in rules]}
+            "rules": [meta for meta, _ in rules]}
 
 
 def leaf(fact: str, op: str, value=None) -> dict:

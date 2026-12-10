@@ -14,8 +14,6 @@ from .validation import MALFORMED_JSON, parse_body, validate_event
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
-if config.RULE_FIXTURES:
-    compiler.load_fixture_file(config.RULE_FIXTURES)
 
 app = FastAPI(title="Night Watch", docs_url=None, redoc_url=None, openapi_url=None)
 

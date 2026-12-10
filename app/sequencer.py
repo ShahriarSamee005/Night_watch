@@ -56,6 +56,7 @@ class Sequencer:
         self.pending: dict[int, _Pending] = {}     # buffered or being processed
         self.given_up = 0                          # how many seqs were skipped
         self._drain_task: asyncio.Task | None = None
+        self.current_arrival: float | None = None   # arrival of the event being processed
         self._timer: asyncio.TimerHandle | None = None
 
     async def submit(self, event: dict) -> tuple[int, dict]:
@@ -116,6 +117,7 @@ class Sequencer:
                     entry = self.pending.get(seq)
                     if entry is None:
                         break
+                    self.current_arrival = entry.arrived     # loop time; the 8 s limit runs from here
                     try:
                         result = await self._process(entry.event)
                     except Exception:  # never a 500, never a stuck request

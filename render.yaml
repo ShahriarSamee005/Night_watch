@@ -15,5 +15,13 @@ services:
         sync: false
       - key: GROQ_MODEL
         sync: false
+      - key: GEMINI_TEMPERATURE
+        sync: false
+      - key: GEMINI_THINKING_BUDGET
+        sync: false
+      - key: GEMINI_THINKING_LEVEL
+        sync: false
+      - key: GROQ_REASONING_EFFORT
+        sync: false
       - key: LLM_ORDER
         value: groq,gemini

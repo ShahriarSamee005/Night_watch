@@ -74,7 +74,11 @@ async def process_event(session, event: dict) -> tuple[int, dict]:
 
 async def _install_ruleset(session, ruleset: dict) -> tuple[int, dict]:
     """A complete new ruleset for the events that follow. On failure the old one stays."""
-    live = await compiler.compile_ruleset(ruleset)
+    # Compiling counts towards the 8 seconds of this request, and so does any
+    # time it already spent waiting for a gap in front of it.
+    arrived = session.sequencer.current_arrival
+    reply_by = None if arrived is None else arrived + config.COMPILE_REPLY_BY_S
+    live = await compiler.compile_ruleset(ruleset, reply_by)
     if live is None:
         # After a failed SESSION_START the session still has its default-only ruleset.
         return COMPILATION_FAILED
